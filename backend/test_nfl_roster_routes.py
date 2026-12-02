@@ -115,10 +115,14 @@ class NflRosterRouteTests(unittest.IsolatedAsyncioTestCase):
         async def fake_load_games():
             return games, {"cache_hit": True}
 
+        game = upcoming_payload["games"][0]
+        game["static_models"] = game["models"]
         with patch.object(app_module, "load_nfl_games_for_request", side_effect=fake_load_games), \
             patch.object(app_module, "cached_upcoming_predictions", return_value=upcoming_payload), \
             patch.object(nfl_routes, "roster_context_for_teams", return_value=roster_context):
             response = await client.get("/api/nfl/upcoming?scope=upcoming")
+            static = await client.get("/api/nfl/upcoming?scope=upcoming&roster_basis=static")
+            comparison = await client.get("/api/nfl/upcoming?scope=upcoming&roster_basis=comparison")
 
         payload = await response.get_json()
         self.assertEqual(response.status_code, 200)
@@ -128,3 +132,10 @@ class NflRosterRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(payload["games"][0]["models"]["market_blend"].get("rsm_roster_overlay_applied", False))
         self.assertTrue(payload["games"][0]["models"]["rsm_stage7c"]["rsm_roster_overlay_applied"])
         self.assertEqual(payload["games"][0]["models"]["rsm_stage7c"]["rsm_roster_margin_delta"], -4.0)
+        static_prediction = (await static.get_json())["games"][0]["models"]["rsm_stage7c"]
+        self.assertEqual(static_prediction["pred_margin"], 2.0)
+        self.assertFalse(static_prediction.get("rsm_roster_overlay_applied", False))
+        comparison_payload = await comparison.get_json()
+        rsm = next(row for row in comparison_payload["comparison_rows"] if row["model"] == "rsm_stage7c")
+        self.assertEqual((rsm["static_margin"], rsm["active_margin"], rsm["margin_delta"]), (2.0, -2.0, -4.0))
+        self.assertEqual(rsm["adjustments"][0]["source"], "official_injury_report")

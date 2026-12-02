@@ -2036,6 +2036,16 @@ def _upcoming_roster_comparison_rows(payload: dict) -> List[dict]:
         for model in UPCOMING_MODEL_PROFILES:
             active = active_models.get(model)
             static = static_models.get(model)
+            roster_events = [
+                {
+                    "team": event["team"],
+                    "margin_delta": event["team_margin_delta"],
+                    "total_delta": event["total_delta"],
+                    "label": event["reason"],
+                    "source": event["source_type"],
+                }
+                for event in (active or {}).get("rsm_roster_events", [])
+            ]
             rows.append({
                 "matchup": f"{schedule.get('away_team', '')} at {schedule.get('home_team', '')}".strip(),
                 "game_id": schedule.get("game_id"),
@@ -2053,12 +2063,14 @@ def _upcoming_roster_comparison_rows(payload: dict) -> List[dict]:
                 "static_ou_pick": _prediction_value(static, "total_pick"),
                 "active_ou_pick": _prediction_value(active, "total_pick"),
                 "ou_pick_changed": _pick_changed(active, static, "total_pick"),
-                "adjustments": [] if model == MARKET_RESIDUAL_PROFILE else adjustments,
+                "adjustments": [] if model == MARKET_RESIDUAL_PROFILE else [*adjustments, *roster_events],
             })
     return rows
 
 
-def upcoming_predictions_for_roster_basis(payload: dict, roster_basis: str = "active") -> dict:
+def upcoming_predictions_for_roster_basis(
+    payload: dict, roster_basis: str = "active", *, roster_context: Optional[dict] = None,
+) -> dict:
     basis = (roster_basis or "active").strip().lower()
     if basis not in {"static", "active", "comparison"}:
         raise ValueError("roster_basis must be one of: static, active, comparison")
@@ -2085,11 +2097,20 @@ def upcoming_predictions_for_roster_basis(payload: dict, roster_basis: str = "ac
         response["message"] = "Forecast ready with pregame static roster projections."
         return attach_model_signals(response)
 
+    if roster_context:
+        for game in response.get("games") or []:
+            schedule = game.get("schedule") or {}
+            models = dict(game.get("models") or {})
+            for profile in (RSM_PROFILE, RSM_PLUS_PROFILE):
+                if isinstance(models.get(profile), dict):
+                    models[profile] = apply_rsm_roster_context_overlay(models[profile], schedule, roster_context)
+            game["models"] = models
+
     if basis == "comparison":
         response["availability_adjustments_applied"] = adjustment_count > 0
         response["comparison_rows"] = _upcoming_roster_comparison_rows(response)
-        response["message"] = "Forecast ready with static vs known active roster comparison."
-        return response
+        response["message"] = "Comparison ready. Active forecasts include any qualifying roster adjustments."
+        return attach_model_signals(response)
 
     response["availability_adjustments_applied"] = True
     response["message"] = "Forecast ready with approved roster/inactive adjustments applied."

@@ -718,7 +718,6 @@ def register_nfl_routes(app, context):
             season = int(requested_season) if requested_season else None
             games, cache = await load_nfl_games_for_request()
             snapshot = await asyncio.to_thread(cached_upcoming_predictions, games, season, week, force_refresh, True)
-            snapshot = await asyncio.to_thread(upcoming_predictions_for_roster_basis, snapshot, roster_basis)
             upcoming_teams = sorted({
                 team
                 for game in snapshot.get("games", [])
@@ -729,12 +728,9 @@ def register_nfl_routes(app, context):
                 if team
             })
             roster_context = await asyncio.to_thread(roster_context_for_teams, upcoming_teams, force_refresh)
-            for game in snapshot.get("games", []):
-                schedule = game.get("schedule") or {}
-                models = game.get("models") or {}
-                for profile in ("rsm_stage7c", "rsm_plus"):
-                    if isinstance(models.get(profile), dict):
-                        models[profile] = apply_rsm_roster_context_overlay(models[profile], schedule, roster_context)
+            snapshot = await asyncio.to_thread(
+                upcoming_predictions_for_roster_basis, snapshot, roster_basis, roster_context=roster_context,
+            )
             snapshot["roster_context"] = roster_context
             ledger_snapshot = None
             if force_refresh:
