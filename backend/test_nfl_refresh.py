@@ -497,7 +497,7 @@ class NflRefreshRouteTests(unittest.IsolatedAsyncioTestCase):
         checkpoint_rows = [{"schedule": upcoming[0], "models": {model: {"model": model} for model in app_module.MODEL_PROFILES[:5]}}]
         checkpoint = {
             "fingerprint": "resume-fingerprint",
-            "trained_models": {model: model for model in app_module.MODEL_PROFILES},
+            "trained_models": {model: model for model in nfl_predictor.UPCOMING_MODEL_PROFILES},
             "rows": checkpoint_rows,
             "next_step": 5,
         }
@@ -509,7 +509,9 @@ class NflRefreshRouteTests(unittest.IsolatedAsyncioTestCase):
             result = nfl_predictor._build_upcoming_prediction_cache(games, 2026, 2)
 
         self.assertEqual(len(result["games"]), 2)
-        self.assertEqual(predict.call_count, (len(app_module.MODEL_PROFILES) - 5) + len(app_module.MODEL_PROFILES))
+        profiles = nfl_predictor.UPCOMING_MODEL_PROFILES
+        self.assertEqual(set(result["games"][0]["models"]), set(profiles))
+        self.assertEqual(predict.call_count, 2 * len(profiles) - 5)
         os.environ.pop("NFL_UPCOMING_CHECKPOINTS", None)
 
     def test_backtest_cache_reuses_computed_result(self):

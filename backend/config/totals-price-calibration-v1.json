@@ -1,0 +1,12 @@
+{
+  "model_version": "totals-price-calibration-v1",
+  "first_training_season": 2016,
+  "last_training_season": 2025,
+  "training_games": 2617,
+  "ridge": 128,
+  "minimum_modeled_return": 0.02,
+  "coefficients": [
+    -0.020082598781206305, -0.00853615342944949, 0.053259236893822524,
+    -0.004916924724580651, -0.004517583491818388, 0.0002643624954921024
+  ]
+}

@@ -5,6 +5,7 @@ import errno
 import hashlib
 import io
 import json
+import logging
 import os
 import pickle
 import math
@@ -19,6 +20,13 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 from cache_io import atomic_write_json, atomic_write_pickle
+from experimental.market_residual import (
+    MARKET_BLEND_VERSION,
+    MODEL_VERSION as MARKET_RESIDUAL_PROFILE,
+    frozen_model,
+    unavailable_reason as market_residual_unavailable_reason,
+)
+from experimental.pick_trial import ODDS_FIELDS, american_odds, quote_is_complete
 from nfl_week import (
     NFL_WEEK_ROLLOVER_HOUR,
     NFL_WEEK_ROLLOVER_TIMEZONE,
@@ -26,6 +34,7 @@ from nfl_week import (
     nfl_week_rollover_hour as _nfl_week_rollover_hour,
     nfl_week_rollover_zone as _nfl_week_rollover_zone,
     parse_gameday as _parse_gameday,
+    scheduled_kickoff,
     tuesday_rollover_before as _tuesday_rollover_before,
 )
 from nfl_roster_monitor import canonical_team_code
@@ -38,12 +47,13 @@ RSM_PLUS_PROFILE = "rsm_plus"
 MEAN_REVERSION_PROFILE = "mean_reversion"
 CURRENT_SEASON_MATRIX_PROFILE = "current_season_matrix"
 MODEL_PROFILES = ("baseline", "enhanced", "market_blend", MEAN_REVERSION_PROFILE, CURRENT_SEASON_MATRIX_PROFILE, "rothstein", "rothstein_plus", RSM_PROFILE, RSM_PLUS_PROFILE)
+UPCOMING_MODEL_PROFILES = (*MODEL_PROFILES, MARKET_RESIDUAL_PROFILE)
 MATCHUP_HISTORY_WARMUP_PROFILES = tuple(model for model in MODEL_PROFILES if model != CURRENT_SEASON_MATRIX_PROFILE)
 ATS_CONSENSUS_SHADOW_MODELS = ("baseline", "enhanced", "market_blend", MEAN_REVERSION_PROFILE, CURRENT_SEASON_MATRIX_PROFILE, "rothstein")
 ATS_CONSENSUS_MIN_PARTICIPANTS = 4
 ATS_CONSENSUS_MIN_AGREE = 3
 ATS_CONSENSUS_MIN_AVG_EDGE = 5.0
-UPCOMING_PREDICTION_SCHEMA_VERSION = 7
+UPCOMING_PREDICTION_SCHEMA_VERSION = 9
 WEEKLY_PERFORMANCE_TREND_SCHEMA_VERSION = 1
 EXPERIMENTAL_PROBABILITY_SCHEMA_VERSION = 1
 REPORTS_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "reports"))
@@ -132,6 +142,7 @@ MODEL_SIGNAL_STATUSES = {
     "rothstein_plus": "Production",
     RSM_PROFILE: "Experimental",
     RSM_PLUS_PROFILE: "Experimental",
+    MARKET_RESIDUAL_PROFILE: "Experimental",
     "dsm": "Research only",
     "prm": "Research only",
 }
@@ -1465,6 +1476,21 @@ def load_games(
     return games
 
 
+def load_final_scores(seasons: set[int], cache_path: str = DEFAULT_CACHE_PATH) -> List[dict]:
+    """Read final regular-season scores from the cache without requiring closing lines."""
+    if not seasons or not os.path.isfile(cache_path):
+        return []
+    with open(cache_path, newline="", encoding="utf-8-sig") as source:
+        result = []
+        for row in csv.DictReader(source):
+            if row.get("game_type") != "REG" or int(row["season"]) not in seasons:
+                continue
+            home, away = _to_float(row["home_score"]), _to_float(row["away_score"])
+            if home is not None and away is not None and math.isfinite(home) and math.isfinite(away):
+                result.append({"game_id": row["game_id"], "home_score": home, "away_score": away})
+        return result
+
+
 def load_upcoming_games(season: Optional[int] = None, week: Optional[int] = None) -> List[dict]:
     """Load all scheduled regular-season games for the active football week.
 
@@ -1476,6 +1502,7 @@ def load_upcoming_games(season: Optional[int] = None, week: Optional[int] = None
     path = download_games()
     with open(path, newline="", encoding="utf-8-sig") as source:
         rows = list(csv.DictReader(source))
+        observed_at = datetime.fromtimestamp(os.fstat(source.fileno()).st_mtime, tz=timezone.utc).isoformat()
 
     target_season = season or max(int(row["season"]) for row in rows if row.get("season"))
     target_week = week or current_nfl_schedule_week(rows, target_season)
@@ -1491,6 +1518,9 @@ def load_upcoming_games(season: Optional[int] = None, week: Optional[int] = None
             "away_team": row.get("away_team") or "", "home_team": row.get("home_team") or "",
             "away_score": away_score, "home_score": home_score, "is_completed": away_score is not None and home_score is not None,
             "spread_line": _to_float(row.get("spread_line")), "total_line": _to_float(row.get("total_line")),
+            "location": (row.get("location") or "").strip().lower(),
+            "market_source": GAMES_URL, "market_observed_at": observed_at,
+            **{field: american_odds(row.get(field)) for field in ODDS_FIELDS},
             "away_rest": _to_float(row.get("away_rest")) or 7.0, "home_rest": _to_float(row.get("home_rest")) or 7.0,
             "div_game": _to_bool(row.get("div_game")), "roof": (row.get("roof") or "").strip().lower(),
             "temp": _to_float(row.get("temp")), "wind": _to_float(row.get("wind")),
@@ -1523,7 +1553,7 @@ def _build_upcoming_prediction_cache(games: List[dict], season: Optional[int], w
             "availability_adjustments_signature": _availability_adjustments_signature(),
             "season": season,
             "week": week,
-            "models": list(MODEL_PROFILES),
+            "models": list(UPCOMING_MODEL_PROFILES),
             "games": [],
             "market_note": "Market lines are included only when published in the schedule feed; no missing line is inferred.",
         }
@@ -1535,8 +1565,8 @@ def _build_upcoming_prediction_cache(games: List[dict], season: Optional[int], w
     full_history_training = _upcoming_full_history_training_enabled()
     historical_games = [game for game in games if game["season"] < current_season] if full_history_training else current_season_games
     availability_adjustments = load_upcoming_availability_adjustments()
-    total_model_steps = len(MODEL_PROFILES)
-    total_game_steps = len(upcoming) * len(MODEL_PROFILES)
+    total_model_steps = len(UPCOMING_MODEL_PROFILES)
+    total_game_steps = len(upcoming) * total_model_steps
     progress_floor = 12
     progress_ceiling = 88
     fingerprint = _upcoming_build_fingerprint(games, upcoming, season, week)
@@ -1557,8 +1587,10 @@ def _build_upcoming_prediction_cache(games: List[dict], season: Optional[int], w
         )
     else:
         trained_models = {}
-        for index, model in enumerate(MODEL_PROFILES):
-            if _is_rsm_family(model):
+        for index, model in enumerate(UPCOMING_MODEL_PROFILES):
+            if model == MARKET_RESIDUAL_PROFILE:
+                trained_models[model] = frozen_model()
+            elif _is_rsm_family(model):
                 trained_models[model] = create_model(model)
             elif model in {"rothstein", "rothstein_plus"}:
                 # These profiles intentionally model only the current season.
@@ -1588,8 +1620,8 @@ def _build_upcoming_prediction_cache(games: List[dict], season: Optional[int], w
         static_models = row.setdefault("static_models", {})
         if not static_models and models:
             static_models.update(copy.deepcopy(models))
-        for model_index, model in enumerate(MODEL_PROFILES):
-            step_index = (game_index * len(MODEL_PROFILES)) + model_index
+        for model_index, model in enumerate(UPCOMING_MODEL_PROFILES):
+            step_index = (game_index * total_model_steps) + model_index
             if step_index < resume_step and model in models and model in static_models:
                 continue
             completion = progress_floor + 30 + ((step_index + 1) / max(1, total_game_steps)) * (progress_ceiling - progress_floor - 30)
@@ -1602,7 +1634,10 @@ def _build_upcoming_prediction_cache(games: List[dict], season: Optional[int], w
             )
             prediction = predict_upcoming_with_trained_model(scheduled, model, trained_models[model])
             static_models[model] = prediction
-            models[model] = apply_upcoming_availability_adjustments(prediction, scheduled, availability_adjustments)
+            models[model] = (
+                prediction if model == MARKET_RESIDUAL_PROFILE
+                else apply_upcoming_availability_adjustments(prediction, scheduled, availability_adjustments)
+            )
             if checkpoint_enabled:
                 _write_upcoming_checkpoint(fingerprint, trained_models, list(rows_by_game_id.values()), step_index + 1)
         rows = list(rows_by_game_id.values())
@@ -1614,7 +1649,7 @@ def _build_upcoming_prediction_cache(games: List[dict], season: Optional[int], w
         "availability_adjustments_signature": _availability_adjustments_signature(),
         "season": upcoming[0]["season"] if upcoming else season,
         "week": upcoming[0]["week"] if upcoming else week,
-        "models": list(MODEL_PROFILES),
+        "models": list(UPCOMING_MODEL_PROFILES),
         "games": rows,
         "market_note": "Market lines are included only when published in the schedule feed; no missing line is inferred.",
     }
@@ -1633,6 +1668,17 @@ def _write_upcoming_prediction_cache(cache_path: str, payload: dict) -> None:
             raise
         _prune_generated_nfl_cache(root, keep=0, protected_paths=(cache_path,))
         _write_json_cache(cache_path, payload)
+
+
+def _publish_upcoming_prediction_cache(cache_path: str, payload: dict) -> None:
+    from experimental.pregame_edge_ledger import snapshot_market_comparison, snapshot_pick_trial
+
+    _write_upcoming_prediction_cache(cache_path, payload)
+    for capture in (snapshot_market_comparison, snapshot_pick_trial):
+        try:
+            capture(payload)
+        except OSError:
+            logging.getLogger(__name__).exception("Could not archive %s", capture.__name__)
 
 
 _UPCOMING_SCORE_REFRESH_STABLE_FIELDS = (
@@ -1692,6 +1738,8 @@ def refresh_upcoming_final_scores_in_cache() -> dict:
 
         updated_games = 0
         unsafe_games = []
+        new_pregame_inputs = False
+        now = datetime.now(timezone.utc)
         for game in payload.get("games", []):
             schedule = game.get("schedule") or {}
             game_id = schedule.get("game_id")
@@ -1699,12 +1747,25 @@ def refresh_upcoming_final_scores_in_cache() -> dict:
             if not refreshed:
                 unsafe_games.append(game_id or f"{schedule.get('away_team')}@{schedule.get('home_team')}")
                 continue
+            if not refreshed.get("is_completed") and any(
+                quote_is_complete(refreshed, market) and not quote_is_complete(schedule, market)
+                for market in ("ATS", "OU")
+            ):
+                kickoff = scheduled_kickoff(refreshed)
+                new_pregame_inputs |= bool(kickoff and now < kickoff)
 
             stable_changed = any(
                 not _schedule_values_match(schedule.get(field), refreshed.get(field))
                 for field in _UPCOMING_SCORE_REFRESH_STABLE_FIELDS
             )
+            stable_changed = stable_changed or (
+                "location" in schedule and schedule["location"] != refreshed.get("location")
+            )
             if stable_changed:
+                previous = (game.get("models") or {}).get(MARKET_RESIDUAL_PROFILE) or {}
+                if previous.get("status") == "unavailable" and not market_residual_unavailable_reason(refreshed):
+                    kickoff = scheduled_kickoff(refreshed)
+                    new_pregame_inputs |= bool(kickoff and now < kickoff and not refreshed.get("is_completed"))
                 unsafe_games.append(game_id)
                 continue
 
@@ -1716,7 +1777,7 @@ def refresh_upcoming_final_scores_in_cache() -> dict:
             if changed:
                 updated_games += 1
 
-        refreshed_at = datetime.now(timezone.utc).isoformat()
+        refreshed_at = now.isoformat()
         payload["final_scores_refreshed_at"] = refreshed_at
         payload["final_score_refresh_source"] = GAMES_URL
         payload["final_score_refresh_updated_games"] = updated_games
@@ -1736,6 +1797,7 @@ def refresh_upcoming_final_scores_in_cache() -> dict:
             "refreshed_at": refreshed_at,
             "requires_full_rebuild": bool(unsafe_games),
             "unsafe_games": unsafe_games,
+            "market_comparison_rebuild_needed": new_pregame_inputs,
         }
 
 
@@ -1851,7 +1913,7 @@ def _schedule_upcoming_prediction_refresh(games: List[dict], season: Optional[in
     def _refresh_worker() -> None:
         try:
             payload = _build_upcoming_prediction_cache(games, season, week)
-            _write_upcoming_prediction_cache(upcoming_prediction_cache_path(), payload)
+            _publish_upcoming_prediction_cache(upcoming_prediction_cache_path(), payload)
             _clear_upcoming_checkpoint()
             _set_upcoming_progress(100, "Forecast complete. The board is ready to view.", status="ready", ready=True)
         except Exception:
@@ -1871,7 +1933,7 @@ def _empty_upcoming_status(season: Optional[int], week: Optional[int], ttl_secon
         "generated_at": None,
         "season": season,
         "week": week,
-        "models": list(MODEL_PROFILES),
+        "models": list(UPCOMING_MODEL_PROFILES),
         "games": [],
         "cache_hit": False,
         "cache_age_seconds": None,
@@ -1909,7 +1971,7 @@ def _has_all_upcoming_models(payload: dict) -> bool:
         return False
     for game in games:
         models = game.get("models") if isinstance(game, dict) else None
-        if not isinstance(models, dict) or any(model not in models for model in MODEL_PROFILES):
+        if not isinstance(models, dict) or any(model not in models for model in UPCOMING_MODEL_PROFILES):
             return False
     return True
 
@@ -1971,7 +2033,7 @@ def _upcoming_roster_comparison_rows(payload: dict) -> List[dict]:
         active_models = game.get("models") or {}
         static_models = game.get("static_models") or {}
         adjustments = _game_adjustment_details(game)
-        for model in MODEL_PROFILES:
+        for model in UPCOMING_MODEL_PROFILES:
             active = active_models.get(model)
             static = static_models.get(model)
             rows.append({
@@ -1991,7 +2053,7 @@ def _upcoming_roster_comparison_rows(payload: dict) -> List[dict]:
                 "static_ou_pick": _prediction_value(static, "total_pick"),
                 "active_ou_pick": _prediction_value(active, "total_pick"),
                 "ou_pick_changed": _pick_changed(active, static, "total_pick"),
-                "adjustments": adjustments,
+                "adjustments": [] if model == MARKET_RESIDUAL_PROFILE else adjustments,
             })
     return rows
 
@@ -2139,7 +2201,7 @@ def cached_upcoming_predictions(
                 pass
 
         payload = _build_upcoming_prediction_cache(games, target_season, target_week)
-        _write_upcoming_prediction_cache(cache_path, payload)
+        _publish_upcoming_prediction_cache(cache_path, payload)
         _clear_upcoming_checkpoint()
         _set_upcoming_progress(100, "Forecast complete. The board is ready to view.", status="ready", ready=True)
         return _upcoming_response(payload, cache_hit=False, cache_age_seconds=0.0, cache_ttl_seconds=ttl_seconds, refresh_scheduled=False, status="ready", ready=True, progress=100, message="Forecast ready.")
@@ -2396,10 +2458,10 @@ class MarketBlendNFLModel:
     def predict(self, game: dict) -> Tuple[float, float]:
         base_margin, base_total = self.base.predict(game)
         self.pending_base_prediction = (base_margin, base_total)
-        spread_line = float(game.get("spread_line", 0.0))
-        total_line = float(game.get("total_line", self.mean_total))
-        predicted_margin = spread_line + self.model_weight * (base_margin - spread_line)
-        predicted_total = total_line + self.model_weight * (base_total - total_line)
+        spread_line = _to_float(game.get("spread_line", 0.0))
+        total_line = _to_float(game.get("total_line", self.mean_total))
+        predicted_margin = base_margin if spread_line is None else spread_line + self.model_weight * (base_margin - spread_line)
+        predicted_total = base_total if total_line is None else total_line + self.model_weight * (base_total - total_line)
         return predicted_margin, predicted_total
 
     def update(self, game: dict, predicted_margin: float, predicted_total: float) -> None:
@@ -3937,6 +3999,29 @@ def predict_upcoming_with_trained_model(
 ) -> dict:
     market_margin = scheduled.get("spread_line")
     total_line = scheduled.get("total_line")
+    if model_profile == MARKET_RESIDUAL_PROFILE:
+        reason = market_residual_unavailable_reason(scheduled)
+        pred_margin, pred_total = trained_model.predict(scheduled)
+        available = pred_margin is not None
+        return {
+            "model": model_profile,
+            "model_version": MARKET_RESIDUAL_PROFILE,
+            "away_team": scheduled.get("away_team"),
+            "home_team": scheduled.get("home_team"),
+            "pred_margin": pred_margin,
+            "pred_total": pred_total,
+            "market_margin": market_margin,
+            "spread_line": -market_margin if market_margin is not None else None,
+            "total_line": total_line,
+            "market_source": scheduled.get("market_source"),
+            "market_observed_at": scheduled.get("market_observed_at"),
+            "status": "available" if available else "unavailable",
+            "unavailable_reason": reason,
+            "eligible": available,
+            "display_suppressed": not available,
+            "spread_pick": None,
+            "total_pick": None,
+        }
     game = {
         "season": scheduled.get("season"),
         "week": scheduled.get("week"),
@@ -4014,6 +4099,12 @@ def predict_upcoming_with_trained_model(
         })
     if model_profile in {"rothstein", "rothstein_plus"}:
         prediction = stabilize_rothstein_upcoming_prediction(prediction, trained_model, game, model_profile)
+    if model_profile == "market_blend":
+        prediction.update(
+            model_version=MARKET_BLEND_VERSION,
+            market_source=scheduled.get("market_source"),
+            market_observed_at=scheduled.get("market_observed_at"),
+        )
     return prediction
 
 

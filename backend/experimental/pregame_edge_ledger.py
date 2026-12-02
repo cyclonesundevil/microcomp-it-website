@@ -1,15 +1,29 @@
+import math
 import os
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from statistics import fmean
+from threading import Lock
 from typing import Iterable, Optional
 
 from cache_io import atomic_write_json, read_json_or_none
 from experimental.kalshi_edge import latest_moneyline_pairs, latest_total_markets, read_kalshi_snapshots
+from experimental.market_residual import MARKET_BENCHMARK, MODEL_VERSION, paired_mae_delta
+from experimental.pick_trial import (
+    TOTALS_MODEL, TRIAL_MODELS, american_odds, frozen_totals, pick_metrics, quote_is_complete, totals_decision,
+)
+from nfl_predictor import _grade_spread_pick, _grade_total_pick
 from nfl_roster_monitor import canonical_team_code
+from nfl_week import scheduled_kickoff
 
 
 PREGAME_LEDGER_SCHEMA_VERSION = 1
+_LEDGER_WRITE_LOCK = Lock()
+COMPARISON_MODELS = (MODEL_VERSION, "market_blend", MARKET_BENCHMARK)
+COMPARISON_MARKETS = ("ATS", "OU")
+SCORE_COMPARISON_TARGET = 100
+PICK_REVIEW_MINIMUM = 100
 EDGE_BUCKETS = (
     (0.0, 1.0, "0 to 1"),
     (1.0, 2.0, "1 to 2"),
@@ -32,7 +46,8 @@ def _to_float(value) -> Optional[float]:
     if value in (None, ""):
         return None
     try:
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     except (TypeError, ValueError):
         return None
 
@@ -108,6 +123,14 @@ def _minutes_to_kickoff(observed_at: str, gameday: str, gametime: str) -> Option
         return None
 
 
+def _aware_time(value):
+    try:
+        timestamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return timestamp.astimezone(timezone.utc) if timestamp.tzinfo else None
+    except ValueError:
+        return None
+
+
 def _roster_summary(game: dict, prediction: dict) -> tuple[int, str]:
     details = prediction.get("rsm_roster_overlay_details") or prediction.get("availability_adjustment_details") or []
     if isinstance(details, list) and details:
@@ -155,19 +178,18 @@ def _kalshi_probability_for_row(row: dict, moneyline_pairs: dict, total_markets:
     return pick_probability, None
 
 
-def normalize_ledger_row(row: dict) -> Optional[dict]:
+def normalize_ledger_row(row: dict, *, comparison: bool = False, pick_trial: bool = False) -> Optional[dict]:
     market_type = str(row.get("market_type") or "").upper()
     if market_type not in {"ATS", "OU"}:
         return None
     model_edge = _to_float(row.get("model_edge"))
     market_line = _to_float(row.get("market_line"))
     model_projection = _to_float(row.get("model_projection"))
-    if model_edge is None or market_line is None or model_projection is None:
+    if market_line is None or (not pick_trial and (model_edge is None or model_projection is None)):
         return None
     model_pick = str(row.get("model_pick") or "").strip().lower()
-    if market_type == "ATS" and model_pick not in {"home", "away"}:
-        return None
-    if market_type == "OU" and model_pick not in {"over", "under"}:
+    allowed_picks = {"home", "away"} if market_type == "ATS" else {"over", "under"}
+    if not comparison and model_pick not in allowed_picks and not (pick_trial and not model_pick):
         return None
     observed_at = str(row.get("observed_at") or utc_now_iso())
     normalized = {
@@ -199,6 +221,32 @@ def normalize_ledger_row(row: dict) -> Optional[dict]:
     }
     if normalized["minutes_to_kickoff"] is None:
         normalized["minutes_to_kickoff"] = _minutes_to_kickoff(observed_at, normalized["gameday"], normalized["gametime"])
+    if comparison:
+        normalized.update(
+            comparison_snapshot=True,
+            model_pick=None,
+            market_source=row["market_source"],
+            market_observed_at=row["market_observed_at"],
+            captured_at=row["captured_at"],
+            model_version=row["model_version"],
+        )
+    if pick_trial:
+        odds = american_odds(row.get("odds"))
+        if model_pick and odds is None:
+            return None
+        normalized.update(
+            pick_trial=True,
+            model_pick=model_pick or None,
+            odds=odds,
+            market_source=row["market_source"],
+            market_observed_at=row["market_observed_at"],
+            captured_at=row["captured_at"],
+            model_version=row["model_version"],
+            over_probability=row.get("over_probability"),
+            no_vig_over_probability=row.get("no_vig_over_probability"),
+            expected_return=row.get("expected_return"),
+            quote_prices={field: american_odds(value) for field, value in row["quote_prices"].items()},
+        )
     return normalized if normalized["season"] and normalized["week"] and normalized["game_id"] and normalized["model"] else None
 
 
@@ -265,22 +313,34 @@ def snapshots_from_upcoming(
     return rows
 
 
-def import_ledger_rows(rows: Iterable[dict]) -> dict:
-    normalized = [row for row in (normalize_ledger_row(row) for row in rows or []) if row]
-    existing = read_pregame_ledger()
-    by_key = {}
-    for row in existing + normalized:
-        key = (
+def import_ledger_rows(rows: Iterable[dict], *, comparison: bool = False, pick_trial: bool = False) -> dict:
+    normalized = [row for row in (
+        normalize_ledger_row(row, comparison=comparison, pick_trial=pick_trial) for row in rows or []
+    ) if row]
+
+    def key(row):
+        return (
             row.get("season"),
             row.get("week"),
             row.get("game_id"),
             row.get("model"),
             row.get("market_type"),
             row.get("observed_at"),
+            bool(row.get("comparison_snapshot")),
+            bool(row.get("pick_trial")),
         )
-        by_key[key] = row
-    merged = list(by_key.values())
-    _write_pregame_ledger(merged)
+
+    with _LEDGER_WRITE_LOCK:
+        existing = read_pregame_ledger()
+        by_key = {key(row): row for row in existing}
+        for row in normalized:
+            if comparison or pick_trial:
+                by_key.setdefault(key(row), row)
+            else:
+                by_key[key(row)] = row
+        merged = list(by_key.values())
+        if merged != existing:
+            _write_pregame_ledger(merged)
     return {
         "success": True,
         "imported": len(normalized),
@@ -299,6 +359,102 @@ def snapshot_current_board(upcoming_snapshot: dict, source_view: str = "upcoming
         "week": upcoming_snapshot.get("week"),
         "observed_at": rows[0]["observed_at"] if rows else utc_now_iso(),
     }
+
+
+def _pregame_quotes(snapshot, now):
+    issued = _aware_time(snapshot.get("generated_at"))
+    now = now or datetime.now(timezone.utc)
+    for game in snapshot.get("games", []):
+        schedule = game.get("schedule") or {}
+        kickoff = scheduled_kickoff(schedule)
+        observed = _aware_time(schedule.get("market_observed_at"))
+        source = schedule.get("market_source")
+        if (not all((issued, kickoff, observed, source)) or not observed <= issued <= now < kickoff
+                or schedule.get("is_completed") or any(schedule.get(key) is not None for key in ("home_score", "away_score"))):
+            continue
+        yield game.get("models") or {}, {
+            **schedule,
+            "source_view": "weekly_board",
+            "observed_at": issued.isoformat(),
+            "captured_at": now.isoformat(),
+            "kickoff_at": kickoff.isoformat(),
+            "minutes_to_kickoff": (kickoff - issued).total_seconds() / 60,
+            "cache_build_id": issued.isoformat(),
+        }, observed
+
+
+def snapshot_market_comparison(snapshot: dict, *, now: Optional[datetime] = None) -> dict:
+    """Record all six same-input projections together as part of a weekly board publication."""
+    rows = []
+    for models, schedule, observed in _pregame_quotes(snapshot, now):
+        source = schedule["market_source"]
+        lines = (_to_float(schedule.get("spread_line")), _to_float(schedule.get("total_line")))
+        if None in lines or any(
+            not isinstance(models.get(model), dict)
+            or models[model].get("display_suppressed")
+            or not models[model].get("model_version")
+            or (models[model].get("market_margin"), models[model].get("total_line")) != lines
+            or models[model].get("market_source") != source
+            or _aware_time(models[model].get("market_observed_at")) != observed
+            or _to_float(models[model].get("pred_margin")) is None
+            or _to_float(models[model].get("pred_total")) is None
+            for model in COMPARISON_MODELS[:2]
+        ):
+            continue
+        projections = {
+            model: (models[model]["model_version"], (_to_float(models[model]["pred_margin"]), _to_float(models[model]["pred_total"])))
+            for model in COMPARISON_MODELS[:2]
+        }
+        projections[MARKET_BENCHMARK] = ("raw-market-v1", lines)
+        for model, (version, scores) in projections.items():
+            for market, line, projection in zip(COMPARISON_MARKETS, lines, scores, strict=True):
+                rows.append({
+                    **schedule,
+                    "model": model,
+                    "model_version": version,
+                    "market_type": market,
+                    "market_line": line,
+                    "model_projection": projection,
+                    "model_edge": projection - line,
+                })
+    return import_ledger_rows(rows, comparison=True) if rows else {"imported": 0}
+
+
+def snapshot_pick_trial(snapshot: dict, *, now: Optional[datetime] = None) -> dict:
+    rows = []
+    for models, game, _ in _pregame_quotes(snapshot, now):
+        for model, market in TRIAL_MODELS:
+            if not quote_is_complete(game, market):
+                continue
+            line = game["spread_line"] if market == "ATS" else game["total_line"]
+            if model == TOTALS_MODEL:
+                decision = totals_decision(game, *frozen_totals())
+                if decision is None:
+                    continue
+                pick = decision["pick"]
+                projection = None
+                edge = None
+            else:
+                decision = {}
+                prediction = models.get(model) or {}
+                if prediction.get("market_margin") != line:
+                    continue
+                pick = prediction.get("spread_pick")
+                projection = prediction.get("pred_margin")
+                edge = prediction.get("spread_edge")
+            odds_field = f"{pick}_spread_odds" if market == "ATS" else f"{pick}_odds"
+            rows.append({
+                **game, **decision, "model": model,
+                "model_version": model if model == TOTALS_MODEL else f"{model}-board-v1",
+                "market_type": market, "market_line": line, "model_pick": pick,
+                "model_projection": projection, "model_edge": edge,
+                "odds": american_odds(game.get(odds_field)),
+                "quote_prices": {
+                    side: game.get(f"{side}_spread_odds" if market == "ATS" else f"{side}_odds")
+                    for side in (("home", "away") if market == "ATS" else ("over", "under"))
+                },
+            })
+    return import_ledger_rows(rows, pick_trial=True) if rows else {"imported": 0}
 
 
 def grade_ledger_rows(rows: Iterable[dict], completed_games: Iterable[dict]) -> list[dict]:
@@ -321,25 +477,21 @@ def grade_ledger_rows(rows: Iterable[dict], completed_games: Iterable[dict]) -> 
         output["actual_margin"] = actual_margin
         output["actual_total"] = actual_total
         if row.get("market_type") == "ATS" and actual_margin is not None:
-            cover_margin = actual_margin - row["market_line"]
-            output["margin_error"] = actual_margin - row["model_projection"]
-            output["projection_error"] = output["margin_error"]
-            if abs(cover_margin) < 1e-9:
-                output["result"] = "push"
-            elif (row["model_pick"] == "home" and cover_margin > 0) or (row["model_pick"] == "away" and cover_margin < 0):
-                output["result"] = "win"
-            else:
-                output["result"] = "loss"
+            if row.get("model_projection") is not None:
+                output["margin_error"] = actual_margin - row["model_projection"]
+                output["projection_error"] = output["margin_error"]
+            if row.get("model_pick"):
+                output["result"] = _grade_spread_pick(
+                    {"actual_margin": actual_margin, "spread_line": row["market_line"]}, row["model_pick"],
+                )
         if row.get("market_type") == "OU" and actual_total is not None:
-            total_margin = actual_total - row["market_line"]
-            output["total_error"] = actual_total - row["model_projection"]
-            output["projection_error"] = output["total_error"]
-            if abs(total_margin) < 1e-9:
-                output["result"] = "push"
-            elif (row["model_pick"] == "over" and total_margin > 0) or (row["model_pick"] == "under" and total_margin < 0):
-                output["result"] = "win"
-            else:
-                output["result"] = "loss"
+            if row.get("model_projection") is not None:
+                output["total_error"] = actual_total - row["model_projection"]
+                output["projection_error"] = output["total_error"]
+            if row.get("model_pick"):
+                output["result"] = _grade_total_pick(
+                    {"actual_total": actual_total, "total_line": row["market_line"]}, row["model_pick"],
+                )
         graded.append(output)
     return graded
 
@@ -481,6 +633,7 @@ def ledger_metadata(rows: list[dict]) -> dict:
 
 def edge_quality_report(completed_games: Iterable[dict], rows: Optional[list[dict]] = None) -> dict:
     rows = read_pregame_ledger() if rows is None else rows
+    rows = [row for row in rows if not row.get("comparison_snapshot") and not row.get("pick_trial")]
     graded = apply_clv(grade_ledger_rows(rows, completed_games))
     return {
         "success": True,
@@ -492,3 +645,72 @@ def edge_quality_report(completed_games: Iterable[dict], rows: Optional[list[dic
         "clv_summary": clv_summary(graded),
         "graded_rows": graded,
     }
+
+
+def market_comparison_report(completed_games: Iterable[dict], rows: list[dict]) -> dict:
+    """Grade the first complete, pre-kickoff comparison for each game."""
+    snapshots = defaultdict(dict)
+    for row in rows:
+        if row.get("comparison_snapshot"):
+            snapshots[(_game_key(row), row["observed_at"])][(row["model"], row["market_type"])] = row
+
+    required = {(model, market) for model in COMPARISON_MODELS for market in COMPARISON_MARKETS}
+    first_by_game = {}
+    for (game_id, _), forecasts in sorted(snapshots.items()):
+        if forecasts.keys() == required:
+            first_by_game.setdefault(game_id, forecasts.values())
+
+    graded = grade_ledger_rows(
+        (row for forecasts in first_by_game.values() for row in forecasts), completed_games,
+    )
+    errors = defaultdict(lambda: defaultdict(list))
+    for row in graded:
+        if all(row.get(field) is not None for field in ("actual_margin", "actual_total", "projection_error")):
+            errors[row["model"], row["market_type"]][row["season"], row["week"]].append(abs(row["projection_error"]))
+    matched_games = sum(map(len, errors[MODEL_VERSION, "ATS"].values()))
+    metrics = {}
+    for label, market in zip(("margin", "total"), COMPARISON_MARKETS, strict=True):
+        current = errors[MODEL_VERSION, market]
+        metrics[label] = {
+            "mae": {
+                model: fmean(value for block in errors[model, market].values() for value in block) if matched_games else None
+                for model in COMPARISON_MODELS
+            },
+            "comparisons": {
+                model: paired_mae_delta(current, errors[model, market]) if matched_games else None
+                for model in COMPARISON_MODELS[1:]
+            },
+        }
+    return {
+        "model_version": MODEL_VERSION,
+        "captured_games": len(first_by_game),
+        "matched_games": matched_games,
+        "pending_games": len(first_by_game) - matched_games,
+        "minimum_review_games": SCORE_COMPARISON_TARGET,
+        "status": "sample_ready" if matched_games >= SCORE_COMPARISON_TARGET else "collecting",
+        "metrics": metrics,
+    }
+
+
+def pick_trial_report(completed_games: Iterable[dict], rows: list[dict]) -> dict:
+    first = {}
+    trial_rows = (row for row in rows if row.get("pick_trial"))
+    for row in sorted(trial_rows, key=lambda row: row["observed_at"]):
+        first.setdefault((_game_key(row), row["model"], row["market_type"]), row)
+    graded = grade_ledger_rows(first.values(), completed_games)
+    profiles = []
+    for model, market in TRIAL_MODELS:
+        matches = [row for row in graded if row["model"] == model and row["market_type"] == market]
+        metrics = pick_metrics(matches)
+        interval = metrics["return_ci95"]
+        status = "collecting"
+        if metrics["picks"] >= PICK_REVIEW_MINIMUM:
+            status = "approval_review" if interval and interval[0] > 0 else "inconclusive"
+        profiles.append({
+            "model": model, "market": market,
+            "priced_games": len(matches), "passes": sum(not row["model_pick"] for row in matches),
+            "pending_picks": sum(bool(row["model_pick"]) and row.get("result") is None for row in matches),
+            "status": status,
+            **metrics,
+        })
+    return {"models": profiles, "source": "nflverse feed prices observed before kickoff"}

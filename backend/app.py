@@ -61,7 +61,7 @@ def refresh_upcoming_prediction_cache_now():
 
 
 def refresh_upcoming_final_scores_now():
-    return refresh_active_week_final_scores(load_games, refresh_upcoming_final_scores_in_cache)
+    return refresh_active_week_final_scores(load_games, refresh_upcoming_final_scores_in_cache, _schedule_upcoming_prediction_refresh)
 
 
 def _load_upcoming_prediction_cache_snapshot():

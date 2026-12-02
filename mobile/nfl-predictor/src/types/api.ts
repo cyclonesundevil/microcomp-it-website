@@ -31,6 +31,8 @@ export type MarketInfo = {
 
 export type MobileAlgorithmPrediction = {
   model: ModelId;
+  status?: "available" | "unavailable" | null;
+  unavailable_reason?: string | null;
   status_label: "Market baseline" | "Production" | "Experimental" | "Research only" | string;
   eligible: boolean | null;
   display_suppressed: boolean;

@@ -30,6 +30,17 @@ def parse_gameday(value: str):
         return None
 
 
+def scheduled_kickoff(schedule: dict) -> Optional[datetime]:
+    """Interpret nflverse's kickoff time in Eastern time, including DST."""
+    if not schedule.get("gameday") or not schedule.get("gametime"):
+        return None
+    try:
+        kickoff = datetime.fromisoformat(f"{schedule['gameday']}T{schedule['gametime']}")
+        return kickoff.replace(tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+
+
 def football_week_start_for_gameday(gameday):
     days_since_tuesday = (gameday.weekday() - 1) % 7
     return gameday - timedelta(days=days_since_tuesday)

@@ -16,6 +16,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const performanceMessage = document.getElementById('weekly-performance-message');
     const performanceBody = document.getElementById('weekly-performance-body');
     const performanceWeekSelect = document.getElementById('weekly-performance-week');
+    const residualStatus = document.getElementById('market-residual-status');
+    const residualResults = document.getElementById('market-residual-results');
+    const residualPerformance = document.getElementById('market-residual-performance');
+    const trialStatus = document.getElementById('pick-trial-status');
+    const trialResults = document.getElementById('pick-trial-results');
+    const trialPerformance = document.getElementById('pick-trial-performance');
     const refreshButton = document.getElementById('load-upcoming');
     let pollTimer = null;
     let elapsedTimer = null;
@@ -85,7 +91,7 @@ document.addEventListener('DOMContentLoaded', () => {
         progressPanel.hidden = true;
         message.textContent = statusMessage || 'Forecast refresh failed. Please refresh to restart the rebuild.';
         cacheStatus.textContent = 'Forecast cache status: rebuild failed or stalled.';
-        tableBody.innerHTML = '<tr><td colspan="11">Forecast refresh failed. Refresh the page to restart the rebuild.</td></tr>';
+        tableBody.innerHTML = '<tr><td colspan="12">Forecast refresh failed. Refresh the page to restart the rebuild.</td></tr>';
         if (rosterComparisonBody) rosterComparisonBody.innerHTML = '<tr><td colspan="13">Forecast refresh failed. Refresh the page to restart the rebuild.</td></tr>';
         renderModelSignals([]);
     }
@@ -314,6 +320,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function modelCell(prediction, schedule) {
         if (!prediction) return '--';
+        if (prediction.status === 'unavailable') {
+            return `Unavailable<br><small>${escapeHtml(prediction.unavailable_reason || '')}</small>`;
+        }
         if (prediction.display_suppressed) {
             return 'Ineligible';
         }
@@ -432,7 +441,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!data.games.length) {
             progressPanel.hidden = true;
             message.textContent = data.message || 'No upcoming games were found in the schedule feed.';
-            tableBody.innerHTML = '<tr><td colspan="11">No upcoming games were found in the schedule feed.</td></tr>';
+            tableBody.innerHTML = '<tr><td colspan="12">No upcoming games were found in the schedule feed.</td></tr>';
             renderModelSignals([]);
             return;
         }
@@ -440,7 +449,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const invalid = data.games.some((game) => !game?.schedule?.away_team || !game?.schedule?.home_team);
         if (invalid) {
             message.textContent = 'The cached forecast is invalid and is being rebuilt.';
-            tableBody.innerHTML = '<tr><td colspan="11">Forecast data is invalid. Refreshing the forecast...</td></tr>';
+            tableBody.innerHTML = '<tr><td colspan="12">Forecast data is invalid. Refreshing the forecast...</td></tr>';
             renderModelSignals([]);
             return;
         }
@@ -457,7 +466,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const schedule = game.schedule;
             const market = marketCell(schedule);
             const status = schedule.is_completed ? `<br><small>Final: ${schedule.away_team} ${schedule.away_score}, ${schedule.home_team} ${schedule.home_score}</small>` : '';
-            return `<tr><td>${escapeHtml(schedule.away_team)} at ${escapeHtml(schedule.home_team)}<br><small>${escapeHtml(schedule.gameday || '--')} ${escapeHtml(schedule.gametime || '')}</small>${status}${upcomingRosterHover(rosterContext, game)}</td><td>${market}</td>${['baseline', 'enhanced', 'market_blend', 'mean_reversion', 'current_season_matrix', 'rothstein', 'rothstein_plus', 'rsm_stage7c', 'rsm_plus'].map((model) => `<td>${modelCell(game.models[model], schedule)}</td>`).join('')}</tr>`;
+            return `<tr><td>${escapeHtml(schedule.away_team)} at ${escapeHtml(schedule.home_team)}<br><small>${escapeHtml(schedule.gameday || '--')} ${escapeHtml(schedule.gametime || '')}</small>${status}${upcomingRosterHover(rosterContext, game)}</td><td>${market}</td>${['baseline', 'enhanced', 'market_blend', 'market-residual-v1', 'mean_reversion', 'current_season_matrix', 'rothstein', 'rothstein_plus', 'rsm_stage7c', 'rsm_plus'].map((model) => `<td>${modelCell(game.models[model], schedule)}</td>`).join('')}</tr>`;
         }).join('');
         renderModelSignals(data.games);
     }
@@ -485,7 +494,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const ouClass = row.ou_pick_changed ? ' class="pick-changed"' : '';
             return `<tr>
                 <td>${matchup}</td>
-                <td>${escapeHtml(row.model)}</td>
+                <td>${escapeHtml(row.model === 'market-residual-v1' ? 'Market Residual' : row.model)}</td>
                 <td>${formatHomeMargin(row.static_margin, schedule)}</td>
                 <td>${formatHomeMargin(row.active_margin, schedule)}</td>
                 <td>${formatDelta(row.margin_delta)}</td>
@@ -548,6 +557,69 @@ document.addEventListener('DOMContentLoaded', () => {
         performanceWeekSelect.value = String(selectedWeek);
     }
 
+    async function loadPickTrial() {
+        if (!trialStatus) return;
+        const labels = { enhanced: 'Enhanced', rothstein_plus: 'Rothstein+', 'totals-price-calibration-v1': 'Totals Price Calibration' };
+        try {
+            const response = await fetch(`${apiBase}/api/v1/nfl/pick-trial/performance`);
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error('Pick trial is unavailable.');
+            const rows = data.report.models;
+            trialStatus.textContent = rows.some(row => row.status === 'approval_review')
+                ? 'At least one trial has enough positive evidence for review before any board replacement.'
+                : rows.some(row => row.status === 'inconclusive')
+                    ? 'At least one trial reached the sample target with insufficient evidence of positive return.'
+                    : 'Collecting pregame picks and final scores.';
+            trialPerformance.innerHTML = rows.map(row => {
+                const interval = row.return_ci95;
+                const roi = formatPercent(row.return_per_unit);
+                const uncertainty = interval ? `<br><small>95% interval ${formatPercent(interval[0])} to ${formatPercent(interval[1])}</small>` : '';
+                return `<tr><th scope="row">${escapeHtml(labels[row.model] || row.model)}</th><td>${row.market === 'OU' ? 'O/U' : 'ATS'}</td><td>${row.priced_games}<br><small>${row.passes} passes · ${row.pending_picks} pending picks</small></td><td>${row.picks}<br><small>${row.wins}–${row.losses}–${row.pushes}</small></td><td>${formatPercent(row.win_rate)}</td><td>${roi}${uncertainty}</td></tr>`;
+            }).join('');
+            trialResults.hidden = false;
+        } catch {
+            trialResults.hidden = true;
+            trialStatus.textContent = 'Pick trial is unavailable.';
+        }
+    }
+
+    async function loadMarketResidualPerformance() {
+        if (!residualStatus) return;
+        try {
+            const response = await fetch(`${apiBase}/api/v1/nfl/market-residual/performance`);
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error('Live comparison is unavailable.');
+            const report = data.report;
+            const count = `${report.matched_games} of ${report.minimum_review_games} matched final scores toward the comparison target.`;
+            residualStatus.textContent = report.status === 'sample_ready'
+                ? `${report.matched_games} matched final scores in the score forecast comparison.`
+                : `${count} ${report.pending_games} captured games await final scores.`;
+            const forecasts = [
+                [report.model_version, 'Market Residual'],
+                ['market_blend', 'Market Blend'],
+                ['raw_market', 'Same-time market line'],
+            ];
+            const metricCell = (metric, id) => {
+                const mae = metric.mae[id].toFixed(3);
+                const comparison = metric.comparisons[id];
+                if (!comparison) return mae;
+                const delta = comparison.mae_difference.toFixed(3);
+                const interval = comparison.weekly_block_ci95;
+                const range = interval
+                    ? `${interval[0].toFixed(3)} to ${interval[1].toFixed(3)}`
+                    : 'interval available after two weeks';
+                return `${mae}<br><small>Difference ${delta}, ${range}</small>`;
+            };
+            residualResults.hidden = report.matched_games === 0;
+            residualPerformance.innerHTML = report.matched_games > 0
+                ? forecasts.map(([id, label]) => `<tr><th scope="row">${label}</th><td>${metricCell(report.metrics.margin, id)}</td><td>${metricCell(report.metrics.total, id)}</td></tr>`).join('')
+                : '';
+        } catch {
+            residualResults.hidden = true;
+            residualStatus.textContent = 'Live comparison is unavailable.';
+        }
+    }
+
     async function loadWeeklyPerformance(season, week) {
         if (!season || !week) {
             performanceMessage.textContent = 'Weekly performance unavailable until a season and week are loaded.';
@@ -584,7 +656,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return loadUpcoming(false);
         }
         message.textContent = forceRefresh ? 'Admin refresh requested; rebuilding upcoming predictions...' : 'Loading cached upcoming-week forecast...';
-        tableBody.innerHTML = '<tr><td colspan="11">Forecast is still being computed...</td></tr>';
+        tableBody.innerHTML = '<tr><td colspan="12">Forecast is still being computed...</td></tr>';
         showProgress(10, message.textContent);
         refreshButton.disabled = true;
 
@@ -606,7 +678,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 if (waitingForForecast || (data.status === 'computing' && !data.cache_hit)) {
                     showProgress(Math.max(10, Math.min(95, Number(data.progress) || 15)), data.message || 'Forecast is still being computed.');
-                    tableBody.innerHTML = '<tr><td colspan="11">Forecast is still being computed...</td></tr>';
+                    tableBody.innerHTML = '<tr><td colspan="12">Forecast is still being computed...</td></tr>';
                     renderModelSignals([]);
                     pollTimer = window.setTimeout(() => {
                         pollTimer = null;
@@ -618,7 +690,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     stopTimers();
                     progressPanel.hidden = true;
                     message.textContent = data.message || 'Upcoming forecast cache is not ready. Use Refresh Upcoming Predictions to rebuild it.';
-                    tableBody.innerHTML = '<tr><td colspan="11">Forecast cache is not ready.</td></tr>';
+                    tableBody.innerHTML = '<tr><td colspan="12">Forecast cache is not ready.</td></tr>';
                     if (rosterComparisonBody) rosterComparisonBody.innerHTML = '<tr><td colspan="13">Forecast cache is not ready.</td></tr>';
                     renderModelSignals([]);
                     return;
@@ -678,7 +750,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 stopTimers();
                 progressPanel.hidden = true;
                 message.textContent = `Unable to load upcoming predictions: ${error.message}`;
-                tableBody.innerHTML = '<tr><td colspan="11">Unavailable</td></tr>';
+                tableBody.innerHTML = '<tr><td colspan="12">Unavailable</td></tr>';
                 renderModelSignals([]);
             } finally {
                 if (requestId === upcomingRequestId) refreshButton.disabled = false;
@@ -720,5 +792,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     setRosterBasisButtons();
     updateRosterBasisUrl();
+    loadPickTrial();
+    loadMarketResidualPerformance();
     loadUpcoming(false);
 });

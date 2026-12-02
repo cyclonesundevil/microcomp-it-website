@@ -249,7 +249,11 @@ def test_upcoming_roster_basis_comparison_returns_deltas_and_pick_changes(monkey
     monkeypatch.setattr("nfl_predictor.upcoming_availability_adjustment_count", lambda season=None, week=None: 1)
     monkeypatch.setattr("nfl_predictor._availability_adjustments_signature", lambda: "adjustments")
 
-    response = upcoming_predictions_for_roster_basis(_roster_basis_payload(), "comparison")
+    payload = _roster_basis_payload()
+    residual_model = nfl_predictor.MARKET_RESIDUAL_PROFILE
+    for basis in ("models", "static_models"):
+        payload["games"][0][basis][residual_model] = {"pred_margin": -3.1, "pred_total": 44.2}
+    response = upcoming_predictions_for_roster_basis(payload, "comparison")
 
     row = next(item for item in response["comparison_rows"] if item["model"] == "baseline")
     assert response["roster_basis"] == "comparison"
@@ -266,6 +270,13 @@ def test_upcoming_roster_basis_comparison_returns_deltas_and_pick_changes(monkey
     assert row["active_ou_pick"] == "under"
     assert row["ou_pick_changed"] is True
     assert row["adjustments"][0]["label"] == "CHI QB downgrade confirmed."
+    residual = next(item for item in response["comparison_rows"] if item["model"] == residual_model)
+    assert residual["static_margin"] == residual["active_margin"] == -3.1
+    assert residual["static_total"] == residual["active_total"] == 44.2
+    assert residual["margin_delta"] == residual["total_delta"] == 0
+    assert residual["static_ats_pick"] is residual["active_ats_pick"] is None
+    assert residual["static_ou_pick"] is residual["active_ou_pick"] is None
+    assert residual["adjustments"] == []
 
 
 def test_valid_upcoming_cache_is_served_while_source_mismatch_refreshes(tmp_path, monkeypatch):

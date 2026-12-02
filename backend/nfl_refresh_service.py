@@ -7,10 +7,13 @@ def refresh_active_week_predictions(load_games_fn, cached_upcoming_predictions_f
     return cached_upcoming_predictions_fn(games, None, None, True, False)
 
 
-def refresh_active_week_final_scores(load_games_fn, refresh_final_scores_fn):
-    """Fetch fresh game data and update only final-score fields in the active-week cache."""
-    load_games_fn(refresh=True)
-    return refresh_final_scores_fn()
+def refresh_active_week_final_scores(load_games_fn, refresh_final_scores_fn, schedule_refresh_fn):
+    """Update final scores and schedule a rebuild if a previously unavailable forecast can run."""
+    games = load_games_fn(refresh=True)
+    result = refresh_final_scores_fn()
+    if result.get("market_comparison_rebuild_needed"):
+        result["market_comparison_rebuild_scheduled"] = schedule_refresh_fn(games, result["season"], result["week"])
+    return result
 
 
 def load_upcoming_prediction_cache_snapshot(upcoming_cache_path_fn):

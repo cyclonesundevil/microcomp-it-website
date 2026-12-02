@@ -80,6 +80,24 @@ POST /api/nfl/experimental/pregame-ledger/snapshot
 
 All endpoints require the existing admin secret. The snapshot endpoint creates ledger rows from the current Upcoming Week board.
 
+## Market Residual live comparison
+
+Publishing the weekly board archives Market Residual, the published Market Blend projection, and the raw market at the same forecast timestamp. The comparison stores both exact lines and their source, the source cache timestamp, each model version, and the kickoff converted from Eastern time. It records a complete set only when the board and its lines were captured before kickoff. Retrying the same build preserves its original records. Configure `NFL_PREGAME_LEDGER_DATA_DIR` on persistent storage to retain captures across deploys.
+
+If the nightly refresh finds that previously missing pregame inputs have arrived, it schedules a board rebuild for capture. Routine final-score updates use the lightweight path.
+
+`GET /api/v1/nfl/market-residual/performance` returns the public aggregate used on the weekly board. It grades the first complete capture for each game against the final score, with margin and total MAE and paired 95% intervals based on resampling weeks. The status becomes `sample_ready` at 100 matched finals. Market Residual provides score projections with empty ATS and O/U picks. The pick trial provides the evidence for any pick-model replacement.
+
+From `backend`, run `python -m experimental.market_residual --games <frozen-games.csv> --season 2026 --through-week 11 --refit` to reproduce the archived coefficients and 2026 replay. The reference replay has 163 games, 9.425 margin MAE, and 10.428 total MAE.
+
+## ATS and over/under pick trial
+
+The weekly board archives Enhanced ATS, Rothstein+ ATS, and Totals Price Calibration. Each model uses its first priced pregame capture for each game, including a pass. A capture requires both sides' American odds for the market. The ledger retains the line, both prices, the selected side and its price, kickoff, and the feed cache and forecast timestamps. nflverse supplies feed prices without identifying an executable sportsbook quote. The nightly job schedules a rebuild if previously missing prices become available for a pregame matchup.
+
+Totals Price Calibration fits a regularized logistic correction to the no-vig market probability, conditional on a game finishing off the posted total. Its frozen fit uses only 2016–2025. It passes unless a side clears a modeled 2% return at the quoted price. A December 1, 2026 closing-line replay produced 179 priced games and zero qualifying totals picks. From `backend`, run `python -m experimental.pick_trial --games <frozen-games.csv> --season 2026 --through-week 12`.
+
+`GET /api/v1/nfl/pick-trial/performance` reports wins, losses, pushes, win rate, and return on one unit risked per pick. It computes a 95% interval by resampling weeks, with pushes refunded. A model is flagged for approval review after 100 graded picks and a 95% return interval above zero. Trial results never trigger a board replacement automatically.
+
 ## Limitations
 
 Small samples are noisy. Edge buckets and agreement groups should be treated as research diagnostics until they accumulate enough graded rows across multiple weeks and line conditions.

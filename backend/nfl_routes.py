@@ -37,6 +37,7 @@ from nfl_predictor import (
     find_upcoming_scheduled_match,
     games_cache_info,
     list_teams,
+    load_final_scores,
     load_games,
     load_upcoming_availability_adjustments,
     load_upcoming_games,
@@ -56,7 +57,9 @@ from experimental.kalshi_edge import (
 )
 from experimental.pregame_edge_ledger import (
     edge_quality_report,
+    market_comparison_report,
     ledger_metadata,
+    pick_trial_report,
     read_pregame_ledger,
     snapshot_current_board,
 )
@@ -244,7 +247,7 @@ def register_nfl_routes(app, context):
     @app.route("/api/nfl/refresh/final-scores", methods=["POST"])
     @app.route("/api/v1/nfl/refresh/final-scores", methods=["POST"])
     async def nfl_refresh_final_scores():
-        """Refresh nflverse data and update active-week final scores without rebuilding models."""
+        """Refresh nflverse data and update the active-week final scores."""
         if not nfl_data_refresh_authorized():
             return api_error("NFL data refresh is disabled or the token is invalid.", 403)
         try:
@@ -747,6 +750,21 @@ def register_nfl_routes(app, context):
             app.logger.exception("Upcoming NFL batch prediction failed")
             return api_error(str(error), 502)
 
+
+    def pregame_report(kind, builder):
+        rows = [row for row in read_pregame_ledger() if row.get(kind)]
+        final_scores = load_final_scores({row["season"] for row in rows})
+        return builder(final_scores, rows)
+
+    @app.route("/api/v1/nfl/market-residual/performance")
+    async def nfl_market_residual_performance():
+        report = await asyncio.to_thread(pregame_report, "comparison_snapshot", market_comparison_report)
+        return jsonify({"success": True, "report": report})
+
+    @app.route("/api/v1/nfl/pick-trial/performance")
+    async def nfl_pick_trial_performance():
+        report = await asyncio.to_thread(pregame_report, "pick_trial", pick_trial_report)
+        return jsonify({"success": True, "report": report})
 
     @app.route("/api/nfl/upcoming/status")
     @app.route("/api/v1/nfl/upcoming/status")

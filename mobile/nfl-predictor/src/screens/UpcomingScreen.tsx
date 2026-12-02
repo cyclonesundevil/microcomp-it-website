@@ -6,7 +6,8 @@ import { nflApi } from "../services/nflApi";
 import type { MobileUpcomingResponse, UpcomingGame } from "../types/api";
 import { formatDateTime, formatMatchup, formatNumber, signedSpread } from "../utils/format";
 
-const MODEL_ORDER = ["baseline", "enhanced", "market_blend", "mean_reversion", "rothstein", "rothstein_plus", "rsm_stage7c"];
+const MARKET_RESIDUAL = "market-residual-v1";
+const MODEL_ORDER = ["baseline", "enhanced", "market_blend", "mean_reversion", "rothstein", "rothstein_plus", "rsm_stage7c", MARKET_RESIDUAL];
 
 export function UpcomingScreen() {
   const [data, setData] = useState<MobileUpcomingResponse | null>(null);
@@ -73,11 +74,11 @@ function GameCard({ game }: { game: UpcomingGame }) {
           return (
             <View key={model} style={styles.algorithmRow}>
               <View style={styles.flex}>
-                <Text style={styles.modelName}>{model}</Text>
+                <Text style={styles.modelName}>{model === MARKET_RESIDUAL ? "Market Residual" : model}</Text>
                 <Text style={styles.status}>{row.status_label}{row.availability_adjusted ? " · adjusted" : ""}</Text>
               </View>
               {row.display_suppressed ? (
-                <Text style={styles.ineligible}>Unavailable</Text>
+                <Text style={styles.ineligible}>{row.unavailable_reason ?? "Unavailable"}</Text>
               ) : (
                 <Text style={styles.prediction}>{signedSpread(row.market_favorite_relative_spread)} / {formatNumber(row.predicted_total)}</Text>
               )}

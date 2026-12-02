@@ -1,6 +1,6 @@
 import datetime
 
-from nfl_predictor import GAMES_URL, MODEL_PROFILES, model_status_labels
+from nfl_predictor import GAMES_URL, UPCOMING_MODEL_PROFILES, model_status_labels
 
 
 CLIENT_CONTRACT = "nfl-mobile-1"
@@ -68,7 +68,9 @@ def mobile_model_prediction(model_name: str, prediction: dict, schedule: dict) -
     prediction = prediction if isinstance(prediction, dict) else {}
     return {
         "model": model_name,
-        "status_label": model_status_labels().get(model_name, "Production"),
+        "status_label": model_status_labels(UPCOMING_MODEL_PROFILES).get(model_name, "Production"),
+        "status": prediction.get("status"),
+        "unavailable_reason": prediction.get("unavailable_reason"),
         "eligible": prediction.get("eligible"),
         "display_suppressed": bool(prediction.get("display_suppressed")),
         "predicted_home_margin": prediction.get("pred_margin"),
@@ -108,7 +110,7 @@ def mobile_upcoming_game(row: dict) -> dict:
         },
         "algorithms": {
             model: mobile_model_prediction(model, models.get(model), schedule)
-            for model in MODEL_PROFILES
+            for model in UPCOMING_MODEL_PROFILES
         },
         "model_signals": row.get("model_signals") if isinstance(row, dict) else None,
     }
@@ -134,7 +136,7 @@ def mobile_upcoming_payload(snapshot: dict, cache: dict) -> dict:
         "last_rebuild_at": snapshot.get("generated_at"),
         "cache_age_seconds": snapshot.get("cache_age_seconds"),
         "cache_ttl_seconds": snapshot.get("cache_ttl_seconds"),
-        "model_status_labels": model_status_labels(),
+        "model_status_labels": model_status_labels(UPCOMING_MODEL_PROFILES),
         "spread_sign_convention": {
             "market_spread_line": "home-team margin from the schedule feed; positive means the home team is favored and negative means the away team is favored",
             "market_favorite_relative_spread": "display spread from the current market favorite's perspective; negative favors that team, positive means the model leans opposite the market favorite",

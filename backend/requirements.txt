@@ -9,3 +9,4 @@ hypercorn
 twilio
 requests
 websockets
+tzdata; sys_platform == "win32"

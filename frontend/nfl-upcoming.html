@@ -71,10 +71,10 @@
                     <thead>
                         <tr>
                             <th>Game</th><th>Market<br><small>market favorite / total</small></th><th>Baseline<br><small>market favorite / total</small></th><th>Enhanced<br><small>market favorite / total</small></th>
-                            <th>Market Blend<br><small>market favorite / total</small></th><th>Mean Reversion<br><small>market favorite / total</small></th><th>CS Matrix<br><small>market favorite / total</small></th><th>Rothstein<br><small>market favorite / total</small></th><th>Rothstein+<br><small>market favorite / total</small></th><th>RSM<br><small>market favorite / total</small></th><th>RSM+<br><small>market favorite / total</small></th>
+                            <th>Market Blend<br><small>market favorite / total</small></th><th>Market Residual<br><small>experimental score forecast</small></th><th>Mean Reversion<br><small>market favorite / total</small></th><th>CS Matrix<br><small>market favorite / total</small></th><th>Rothstein<br><small>market favorite / total</small></th><th>Rothstein+<br><small>market favorite / total</small></th><th>RSM<br><small>market favorite / total</small></th><th>RSM+<br><small>market favorite / total</small></th>
                         </tr>
                     </thead>
-                    <tbody id="upcoming-table-body"><tr><td colspan="11">Loading...</td></tr></tbody>
+                    <tbody id="upcoming-table-body"><tr><td colspan="12">Loading...</td></tr></tbody>
                 </table>
                 <p class="nfl-table-note">* Approved availability/QB overlay applied after the core model projection. [R] RSM/RSM+ roster-strength overlay applied from detected roster events.</p>
             </div>
@@ -140,10 +140,34 @@
                 </table>
                 <p class="nfl-table-note">Weekly performance updates only after final scores are available in the NFL results feed.</p>
             </div>
+            <div class="section-heading">
+                <h2>ATS and Over/Under Pick Trial</h2>
+                <p>Pregame feed prices are frozen with each pick. Returns use one unit per pick.</p>
+            </div>
+            <p id="pick-trial-status" class="nfl-message" role="status">Loading pick trial…</p>
+            <div class="nfl-table-wrap" id="pick-trial-results" hidden>
+                <table class="nfl-table">
+                    <thead><tr><th>Model</th><th>Market</th><th>Priced games</th><th>Graded picks</th><th>Win rate</th><th>Return per unit</th></tr></thead>
+                    <tbody id="pick-trial-performance"></tbody>
+                </table>
+                <p class="nfl-table-note">Records show wins, losses, and pushes. Return intervals resample complete weekly groups of graded picks.</p>
+            </div>
+            <div class="section-heading">
+                <h2>Market Residual Live Comparison</h2>
+                <p>Each game uses the first pregame forecast captured with all three projections. Lower mean absolute error is better.</p>
+            </div>
+            <p id="market-residual-status" class="nfl-message" role="status">Loading live comparison…</p>
+            <div class="nfl-table-wrap" id="market-residual-results" hidden>
+                <table class="nfl-table">
+                    <thead><tr><th>Forecast</th><th>Margin MAE</th><th>Total MAE</th></tr></thead>
+                    <tbody id="market-residual-performance"></tbody>
+                </table>
+                <p class="nfl-table-note">Differences are Market Residual minus the reference, with paired 95% intervals based on resampling weeks.</p>
+            </div>
         </section>
     </main>
 
-    <script src="nfl-upcoming.js?v=2.9"></script>
+    <script src="nfl-upcoming.js?v=3.3"></script>
 </body>
 
 </html>
