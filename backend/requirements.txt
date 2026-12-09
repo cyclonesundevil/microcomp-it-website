@@ -10,3 +10,4 @@ twilio
 requests
 websockets
 tzdata; sys_platform == "win32"
+zstandard==0.25.0; sys_platform == "linux"

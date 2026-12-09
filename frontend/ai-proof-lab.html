@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Try interactive math challenges, check AI proof steps with Lean, and explore a fusion energy model.">
+    <title>AI Proof Lab | MicroComp IT Solutions</title>
+    <script src="theme.js?v=1.2"></script>
+    <script src="analytics.js?v=1.2"></script>
+    <link rel="stylesheet" href="styles.css?v=3.2">
+    <link rel="stylesheet" href="ai-proof-lab.css">
+</head>
+<body>
+    <header class="proof-header">
+        <a href="index.html" class="proof-brand">MicroComp IT</a>
+        <nav aria-label="Site">
+            <a href="demo-lab.html">Demo Lab</a>
+            <button type="button" class="theme-toggle" data-theme-toggle aria-label="Toggle color theme" aria-pressed="false">
+                <span data-theme-label>Dark</span>
+            </button>
+        </nav>
+    </header>
+    <main class="proof-main">
+        <header class="proof-hero">
+            <h1>AI Proof Lab</h1>
+            <p>Inspect Lean’s proof state, enumerate concurrent schedules, and sweep a tokamak power model.</p>
+            <nav class="proof-links" aria-label="Experiments">
+                <a href="#bridges">Seven bridges</a>
+                <a href="#sqrt">The √2 proof</a>
+                <a href="#booking">Double booking</a>
+                <a href="#fusion">Fusion energy</a>
+            </nav>
+        </header>
+        <section id="bridges" class="proof-experiment">
+            <h2>Euler trails in a multigraph</h2>
+            <p>Configure the Königsberg multigraph. Compare the degree and connectivity criterion with exact trail enumeration and Lean’s independently evaluated result.</p>
+            <div class="proof-columns">
+                <div class="bridge-map">
+                    <canvas id="bridge-map" width="704" height="432" aria-hidden="true"></canvas>
+                    <p class="bridge-legend"><span>Dashed · crossed</span><span>Dimmed · removed</span></p>
+                </div>
+                <div class="proof-controls">
+                    <label for="bridge-start">Start on land</label>
+                    <select id="bridge-start">
+                        <option value="0">A</option><option value="1">B</option>
+                        <option value="2">C</option><option value="3">D</option>
+                    </select>
+                    <fieldset id="bridge-edges" class="workbench-fieldset">
+                        <legend>Active edges</legend>
+                        <div class="proof-actions">
+                            <label><input type="checkbox" value="1" checked> 1 A–B</label>
+                            <label><input type="checkbox" value="2" checked> 2 A–B</label>
+                            <label><input type="checkbox" value="3" checked> 3 A–C</label>
+                            <label><input type="checkbox" value="4" checked> 4 A–C</label>
+                            <label><input type="checkbox" value="5" checked> 5 A–D</label>
+                            <label><input type="checkbox" value="6" checked> 6 B–D</label>
+                            <label><input type="checkbox" value="7" checked> 7 C–D</label>
+                        </div>
+                    </fieldset>
+                    <p id="bridge-status" class="proof-status" role="status"></p>
+                    <div id="bridge-choices" class="proof-actions" role="group" aria-label="Bridge choices"></div>
+                    <label for="graph-claim">Claim to check in Lean</label>
+                    <select id="graph-claim">
+                        <option value="auto">Use the Euler criterion’s prediction</option>
+                        <option value="exists">An Euler trail exists</option>
+                        <option value="absent">No Euler trail exists</option>
+                    </select>
+                    <div class="proof-actions">
+                        <button id="bridge-reset" type="button">Reset route</button>
+                        <button id="bridge-explain" type="button">Explain the route</button>
+                        <button type="button" data-check="bridges" data-step="configuration">Check graph in Lean</button>
+                    </div>
+                    <p id="bridge-hint" class="proof-hint" role="status" hidden></p>
+                </div>
+            </div>
+            <div class="workbench-panel">
+                <h3>Euler criterion and exact enumeration</h3>
+                <p class="proof-hint">States are keyed by current vertex and unused edge mask. Parallel edges have distinct IDs. Counts distinguish starting vertices and edge order, including reversals.</p>
+                <p id="graph-result" class="proof-status" role="status"></p>
+                <div class="workbench-table">
+                    <table>
+                        <caption class="workbench-caption">Degree and complete trails from each starting vertex</caption>
+                        <thead><tr><th scope="col">Vertex</th><th scope="col">Degree</th><th scope="col">Complete trails</th></tr></thead>
+                        <tbody id="graph-counters"></tbody>
+                    </table>
+                </div>
+                <p id="graph-complexity" class="proof-hint"></p>
+            </div>
+            <div data-proof-result="bridges"></div>
+        </section>
+        <section id="sqrt" class="proof-experiment">
+            <h2>Why is √2 irrational?</h2>
+            <p>Suppose √2 is a fraction <var>a</var>/<var>b</var> in lowest terms. Squaring gives <var>a</var>² = 2<var>b</var>². The next job is to prove that <var>a</var> is even.</p>
+            <div class="proof-columns">
+                <div class="proof-console">
+                    <h3>Lean goal for this step</h3>
+                    <pre><code>a b : Nat
+lowest : a.gcd b = 1
+squared : a * a = 2 * (b * b)
+⊢ 2 ∣ a</code></pre>
+                </div>
+                <div class="proof-controls">
+                    <h3>Try a step</h3>
+                    <div class="proof-actions">
+                        <button type="button" data-check="sqrt" data-step="direct"><code>exact squared</code></button>
+                        <button type="button" data-check="sqrt" data-step="arithmetic"><code>omega</code></button>
+                        <button type="button" data-check="sqrt" data-step="apply"><code>apply</code> + <code>exact</code></button>
+                        <button type="button" data-check="sqrt" data-step="parity">Explicit lemma application</button>
+                        <button class="proof-primary" type="button" data-check="sqrt" data-step="search">Run tactic search</button>
+                        <button type="button" data-check="sqrt" data-step="trace">Trace states and axioms</button>
+                        <button type="button" data-check="sqrt" data-step="agent" disabled>Ask Gemini to repair</button>
+                    </div>
+                    <p class="proof-hint">The local search runs candidate tactics through Lean until one closes the goal. Run <code>exact squared</code> to enable a separate Gemini suggestion based on Lean’s rejection.</p>
+                </div>
+            </div>
+            <div data-proof-result="sqrt"></div>
+            <details class="proof-details">
+                <summary>How to read the proof states</summary>
+                <p>The line below <code>⊢</code> is the goal. The lines above it are local hypotheses. <code>apply</code> matches the conclusion of the parity lemma against that goal, leaving the lemma’s equality premise to prove. <code>#print axioms</code> audits what the final theorem depends on. Try comparing the trace with the tactic search diagnostics.</p>
+                <a href="https://lean-lang.org/theorem_proving_in_lean4/Tactics/">Lean’s guide to tactics</a>
+            </details>
+        </section>
+        <section id="booking" class="proof-experiment">
+            <h2>Reservation concurrency and invariants</h2>
+            <p>Request A asks for Room 1 from 9:00 to 10:00. Change request B, then enumerate legal interleavings and check what each protocol guarantees.</p>
+            <div class="proof-columns">
+                <div class="proof-controls">
+                    <div class="proof-actions">
+                        <label for="booking-time">Request B starts
+                            <select id="booking-time">
+                                <option value="540">9:00</option><option value="570" selected>9:30</option>
+                                <option value="600">10:00</option>
+                            </select>
+                        </label>
+                        <label for="booking-room">Room for request B
+                            <select id="booking-room"><option value="1">Room 1</option><option value="2">Room 2</option></select>
+                        </label>
+                    </div>
+                    <p class="proof-hint">Both appointments last one hour.</p>
+                    <div class="proof-actions">
+                        <button id="booking-naive" type="button">Run separate check and write</button>
+                        <button id="booking-atomic" type="button">Run atomic reservation</button>
+                        <button type="button" data-check="booking" data-step="verify">Check safety proofs in Lean</button>
+                    </div>
+                </div>
+                <div class="proof-console">
+                    <h3>Request timeline</h3>
+                    <p id="booking-status" class="proof-status" role="status">Choose a reservation method to begin.</p>
+                    <ol id="booking-trace"></ol>
+                </div>
+            </div>
+            <div class="workbench-panel">
+                <h3>Interleaving explorer</h3>
+                <div class="proof-actions">
+                    <label for="schedule-protocol">Commit protocol
+                        <select id="schedule-protocol">
+                            <option value="split">Separate read and write</option>
+                            <option value="atomic">Atomic validation and write</option>
+                            <option value="optimistic">Optimistic version check with retry</option>
+                        </select>
+                    </label>
+                    <label class="workbench-inline"><input id="schedule-third" type="checkbox"> Add C (Room 1 at 10:00)</label>
+                </div>
+                <p id="schedule-summary" class="proof-status" role="status"></p>
+                <label for="schedule-case">Inspect an execution</label>
+                <select id="schedule-case"></select>
+                <ol id="schedule-trace" class="workbench-trace"></ol>
+                <p class="proof-hint">The explorer enumerates schedules under the sequentially consistent model shown here. The Lean proof assumes every successful write increments a global version atomically, including writes to different rooms.</p>
+            </div>
+            <div data-proof-result="booking"></div>
+        </section>
+        <section id="fusion" class="proof-experiment">
+            <h2>Tokamak power balance</h2>
+            <p>Compare plasma gain, self-heating balance, and electrical breakeven in a zero-dimensional teaching model with explicit reference values.</p>
+            <div class="proof-columns">
+                <div class="proof-controls fusion-controls">
+                    <label for="fusion-temp">Plasma temperature <output id="fusion-temp-value" for="fusion-temp"></output></label>
+                    <input id="fusion-temp" type="range" min="10" max="20" step="0.5" value="15">
+                    <label for="fusion-density">Fuel density <output id="fusion-density-value" for="fusion-density"></output></label>
+                    <input id="fusion-density" type="range" min="0.5" max="1.5" step="0.05" value="1">
+                    <label for="fusion-time">Energy confinement time <output id="fusion-time-value" for="fusion-time"></output></label>
+                    <input id="fusion-time" type="range" min="1" max="5" step="0.1" value="3">
+                    <div class="proof-actions">
+                        <button id="fusion-compare" type="button">Increase confinement by 0.5 s</button>
+                        <button id="fusion-reset" type="button">Reset inputs</button>
+                    </div>
+                    <p id="fusion-explanation" class="proof-hint" role="status"></p>
+                </div>
+                <div class="proof-console">
+                    <h3>Power balance</h3>
+                    <canvas id="fusion-reactor" width="672" height="224" aria-hidden="true"></canvas>
+                    <p class="fusion-reaction">Deuterium + tritium → helium-4 + neutron</p>
+                    <dl class="fusion-balance">
+                        <div><dt>Fusion power</dt><dd id="fusion-power"></dd></div>
+                        <div><dt>External plasma heating</dt><dd id="fusion-heating"></dd></div>
+                        <div><dt>Plasma gain (Q)</dt><dd id="fusion-gain"></dd></div>
+                        <div><dt>Electricity generated</dt><dd id="fusion-electric"></dd></div>
+                        <div><dt>Plant electricity consumed</dt><dd id="fusion-consumed"></dd></div>
+                        <div><dt>Grid balance</dt><dd id="fusion-net"></dd></div>
+                    </dl>
+                    <p id="fusion-status" class="proof-status" role="status"></p>
+                </div>
+            </div>
+            <div class="workbench-panel">
+                <h3>Confinement sweep</h3>
+                <p class="proof-hint">The scan holds temperature and density constant. Vary the plant assumptions to see how the α-heating and grid thresholds separate.</p>
+                <div class="workbench-grid">
+                    <label>Thermal conversion (%) <input id="sweep-conversion" type="number" min="15" max="65" step="1" value="35"></label>
+                    <label>Heater efficiency (%) <input id="sweep-heater" type="number" min="15" max="90" step="1" value="45"></label>
+                    <label>Fixed electrical load (MW) <input id="sweep-fixed" type="number" min="0" max="300" step="5" value="75"></label>
+                    <label>Reference radiative loss (MW) <input id="sweep-radiation" type="number" min="0" max="250" step="5" value="0"></label>
+                </div>
+                <p id="sweep-status" class="proof-status" role="status"></p>
+                <ul class="sweep-legend" aria-label="Chart series"><li>Grid balance</li><li>External heating</li><li>Net plasma losses before external heating</li></ul>
+                <canvas id="sweep-chart" width="1100" height="355" aria-hidden="true"></canvas>
+                <p id="sweep-current" class="proof-hint"></p>
+                <details class="proof-details">
+                    <summary>Equations and domain</summary>
+                    <p><code>P<sub>fus</sub> = 500 · (nT/15)²</code>, <code>P<sub>α</sub> = 0.2 P<sub>fus</sub></code>, <code>P<sub>transport</sub> = 600 · n(T/15)/τ<sub>E</sub></code>, and <code>P<sub>rad</sub> = P<sub>rad,ref</sub> · n²√(T/15)</code>. Power is in MW, <var>n</var> is density in 10²⁰ m⁻³, <var>T</var> is in keV, and <var>τ<sub>E</sub></var> is in seconds.</p>
+                    <p>External heating supplies any positive deficit after α-heating. Grid balance is recovered heat times thermal conversion, minus heater electricity and fixed load. The model uses a local quadratic reactivity approximation and a reference radiation term. It illustrates sensitivity and separate breakeven conditions within the plotted range.</p>
+                    <a href="https://www.iter.org/sites/default/files/media/2025-07/l-5_dominski.pdf#page=4">ITER lecture on tokamak power balance</a>
+                </details>
+            </div>
+            <details class="proof-details">
+                <summary>Model assumptions</summary>
+                <p>This illustrative power balance uses a local approximation for fusion power and estimates losses from plasma energy divided by confinement time. It counts 20% of fusion power as plasma self-heating, recovers 90% of the heat, converts 35% of recovered heat to electricity, assumes 45% heater efficiency, and assigns 75 MW to other plant loads. When self-heating exceeds the estimated losses, it sets external heating to zero and assumes the excess heat can be removed. Plasma stability and reactor engineering are outside the model.</p>
+                <a href="https://www.iter.org/faqs">ITER’s fusion gain FAQ</a>
+            </details>
+        </section>
+    </main>
+    <footer class="proof-footer"><a href="demo-lab.html">Return to the Demo Lab</a></footer>
+    <template id="proof-result-template">
+        <div class="proof-result">
+            <p class="proof-status" role="status"></p>
+            <p class="proof-hint" hidden></p>
+            <pre class="proof-diagnostic" hidden></pre>
+            <ol class="proof-attempts" hidden></ol>
+            <details class="proof-details" hidden>
+                <summary>View checked Lean source</summary>
+                <pre><code></code></pre>
+            </details>
+        </div>
+    </template>
+    <script type="module" src="ai-proof-lab.mjs"></script>
+</body>
+</html>

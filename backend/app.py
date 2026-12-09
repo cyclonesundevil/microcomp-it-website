@@ -38,6 +38,7 @@ from nfl_mobile_contract import mobile_model_signals_payload, mobile_performance
 from nfl_predictor import GAMES_URL, MATCHUP_HISTORY_WARMUP_PROFILES, MODEL_PROFILES, RSM_PROFILE, GamesRefreshAlreadyRunning, RsmStage7CComparisonModel, _availability_adjustments_signature, _games_source_signature, _has_all_upcoming_models, _has_valid_upcoming_games, _resolve_upcoming_cache_target, _rsm_artifact, _schedule_upcoming_prediction_refresh, apply_upcoming_availability_adjustments, cached_backtest, cached_matchup_history, cached_upcoming_predictions, cached_weekly_model_performance, cached_weekly_model_performance_trend, dashboard_snapshot, default_spread_threshold, default_total_threshold, experimental_market_probabilities, find_upcoming_scheduled_match, games_cache_info, list_teams, load_games, load_upcoming_availability_adjustments, load_upcoming_games, model_status_labels, postgame_game_results, postgame_grading_summary, predict_matchup, refresh_upcoming_final_scores_in_cache, summarize_by_season, upcoming_prediction_cache_path, upcoming_prediction_status_snapshot, upcoming_predictions_for_roster_basis, warm_matchup_history_cache
 from nfl_refresh_service import load_upcoming_prediction_cache_snapshot, reconcile_startup_upcoming_cache, refresh_active_week_final_scores, refresh_active_week_predictions, upcoming_cache_needs_startup_rebuild
 from nfl_routes import register_nfl_routes
+from proof_lab_routes import proof_lab
 from qb_availability_audit import DEFAULT_MNF_JSON_REPORT, DEFAULT_MNF_MD_REPORT, apply_ready_availability_adjustments, build_monday_night_roster_audit, merge_existing_review_fields, read_json_report, write_json_report, write_markdown_report
 from rsm.stage8_evaluation import DEFAULT_OUTCOME_STORE, DEFAULT_TOTAL_OBSERVATION_STORE, TOTAL_MODEL_VERSION, capture_total_observation, evaluation_report, record_outcome, total_evaluation_report
 from rsm.stage8_shadow import DEFAULT_STORE as RSM_DEFAULT_STORE, capture_observation, line_movements
@@ -52,6 +53,7 @@ except ZoneInfoNotFoundError:
     ARIZONA_TZ = datetime.timezone(datetime.timedelta(hours=-7), name="MST")
 
 app = Quart(__name__, static_folder=frontend_dir, static_url_path="")
+app.register_blueprint(proof_lab)
 
 _HISTORY_CACHE_WARMUP_RUNNING = False
 
