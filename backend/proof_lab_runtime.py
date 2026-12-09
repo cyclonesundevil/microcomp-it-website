@@ -94,7 +94,7 @@ def provision_runtime():
             _download_archive(archive)
             _extract_archive(archive, workspace)
             smoke = workspace / "Smoke.lean"
-            smoke.write_text("import Std\nexample : 1 + 1 = 2 := by decide\n", encoding="utf-8")
+            smoke.write_text("example : 1 + 1 = 2 := by decide\n", encoding="utf-8")
             subprocess.run(
                 [str(workspace / LEAN_RELEASE / "bin" / "lean"), str(smoke)],
                 capture_output=True, timeout=25, check=True, cwd=workspace,

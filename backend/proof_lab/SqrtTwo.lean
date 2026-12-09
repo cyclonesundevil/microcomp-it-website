@@ -1,5 +1,3 @@
-import Std
-
 private theorem even_of_square_eq_double (x k : Nat) (h : x * x = 2 * k) :
     2 ∣ x := by
   have hm := Nat.mul_mod x x 2

@@ -1,5 +1,3 @@
-import Std
-
 structure Appointment where
   resource : Nat
   start : Nat

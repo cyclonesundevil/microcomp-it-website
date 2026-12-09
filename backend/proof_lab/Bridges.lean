@@ -1,5 +1,3 @@
-import Std
-
 structure Bridge where
   id : Nat
   left : Nat

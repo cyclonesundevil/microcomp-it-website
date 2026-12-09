@@ -43,7 +43,7 @@ def _run_lean(filename, source):
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=8,
+            timeout=20,
             check=False,
         )
     diagnostic = (run.stdout + run.stderr).strip()
@@ -91,8 +91,7 @@ async def _check(challenge, step, graph=None):
         mask, prediction = graph
         expected = str(prediction).lower()
         source += (
-            f"\n#eval hasRoute (chooseBridges {mask})\n"
-            f"theorem checked_configuration : hasRoute (chooseBridges {mask}) = {expected} := by decide\n"
+            f"\ntheorem checked_configuration : hasRoute (chooseBridges {mask}) = {expected} := by decide\n"
             "#print axioms checked_configuration\n"
         )
     elif challenge == "sqrt" and step == "trace":
@@ -212,5 +211,6 @@ async def check_proof():
             result = await _check("sqrt", proposal["step"])
             return jsonify(**result, **proposal)
         return jsonify(**await _check(challenge, step), step=step)
-    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        current_app.logger.warning("Lean %s check failed (%s)", challenge, type(error).__name__)
         return jsonify(error="The Lean checker is temporarily unavailable."), 503
