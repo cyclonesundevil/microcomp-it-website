@@ -23,7 +23,7 @@ guided repairs when the provider is unavailable or disabled.
 From the repository root, run `node --test tests/ai-proof-lab.test.mjs`
 and `python -m pytest backend/test_proof_lab.py`.
 
-On Render x86-64, the app downloads and verifies the pinned official
-Lean archive in the background. Set `PROOF_LAB_LEAN` to use a
+On Render x86-64, the first check starts a background download and
+verification of the pinned official Lean archive. Set `PROOF_LAB_LEAN` to use a
 preinstalled executable and skip provisioning. Exercise the checker
 through the deployed backend once the runtime has initialized.

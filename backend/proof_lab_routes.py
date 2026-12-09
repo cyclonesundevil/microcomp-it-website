@@ -11,7 +11,7 @@ from time import monotonic
 from quart import Blueprint, current_app, jsonify, request
 from requests import RequestException
 
-from proof_lab_runtime import lean_command, needs_provisioning, provision_runtime
+from proof_lab_runtime import RUNTIME_LEAN, lean_command, needs_provisioning, provision_runtime
 
 
 proof_lab = Blueprint("proof_lab", __name__, url_prefix="/api/proof-lab")
@@ -28,6 +28,8 @@ LEAN_LOCK = asyncio.Lock()
 AGENT_LOCK = asyncio.Lock()
 lean_results = {}
 agent_result = None
+runtime_setup_pending = False
+runtime_setup_attempted_at = None
 
 
 def _run_lean(filename, source):
@@ -59,21 +61,27 @@ def _run_lean(filename, source):
 
 
 async def _warm_runtime():
-    for delay in (0, 10, 30):
-        await asyncio.sleep(delay)
-        try:
-            await asyncio.to_thread(provision_runtime)
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, RequestException) as error:
-            current_app.logger.warning("Proof lab runtime provisioning failed (%s)", type(error).__name__)
-        else:
-            current_app.logger.info("Proof lab Lean runtime is ready")
-            return
+    global runtime_setup_pending
+    try:
+        await asyncio.to_thread(provision_runtime)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, RequestException) as error:
+        current_app.logger.warning("Proof lab runtime provisioning failed (%s)", type(error).__name__)
+    else:
+        current_app.logger.info("Proof lab Lean runtime is ready")
+    finally:
+        runtime_setup_pending = False
 
 
-@proof_lab.before_app_serving
-async def schedule_lean_setup():
-    if needs_provisioning():
+def _start_runtime_if_needed():
+    global runtime_setup_pending, runtime_setup_attempted_at
+    if not needs_provisioning() or RUNTIME_LEAN.is_file():
+        return False
+    now = monotonic()
+    if not runtime_setup_pending and (runtime_setup_attempted_at is None or now - runtime_setup_attempted_at >= 30):
+        runtime_setup_pending = True
+        runtime_setup_attempted_at = now
         current_app.add_background_task(_warm_runtime)
+    return True
 
 
 async def _check(challenge, step, graph=None):
@@ -187,6 +195,9 @@ async def check_proof():
         step not in CHECKS.get(challenge, ()) and (challenge, step) != ("sqrt", "agent")
     ):
         return jsonify(error="Choose a proof and a step from the lab."), 400
+
+    if _start_runtime_if_needed():
+        return jsonify(error="Lean is starting. Please try again shortly."), 503, {"Retry-After": "5"}
 
     try:
         if graph is not None:

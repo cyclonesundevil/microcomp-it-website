@@ -299,8 +299,11 @@ async function runCheck(challenge, step, controls) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
         });
-        if (!response.ok) throw new Error("Lean unavailable");
         const data = await response.json();
+        if (!response.ok) {
+            status.textContent = data.error || "The Lean checker is unavailable. Try again in a moment.";
+            return;
+        }
         if (step === "direct" && !data.accepted) canRepair = true;
         if (step === "configuration") {
             const binary = payload.mask.toString(2).padStart(7, "0");
